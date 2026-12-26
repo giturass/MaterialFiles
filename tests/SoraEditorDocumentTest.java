@@ -25,6 +25,7 @@ public final class SoraEditorDocumentTest {
         reloadDocument();
         changeEncoding();
         detectSameLengthChanges();
+        restoreDraft();
         System.out.println("PASS: " + checks + " checks on Android API " + Build.VERSION.SDK_INT
                 + "; line endings, Unicode, cursor/history retention, save races, reload and encoding.");
     }
@@ -181,6 +182,17 @@ public final class SoraEditorDocumentTest {
         content.undo();
         equal("猫🐈", content.toString(), "Undo corrupted a supplementary character");
         require(!document.isChanged(), "Same-length replacement undo did not restore clean state");
+    }
+
+    private static void restoreDraft() {
+        SoraEditorDocument document = new SoraEditorDocument();
+        document.load("saved\r\n中文", false);
+        document.restoreDraft("unsaved\r\n中文 🐈");
+        equal("unsaved\r\n中文 🐈", document.getContent().toString(), "Draft lost its text");
+        require(document.isChanged(), "Recovered draft ignored the disk baseline");
+        require(!document.getContent().canUndo(), "Recovered draft invented undo history");
+        document.markSaved(document.getContent().toString());
+        require(!document.isChanged(), "Saving recovered text left the draft dirty");
     }
 
     private static void appendEdit(Content content, String text) {

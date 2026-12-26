@@ -5,8 +5,16 @@
 
 package me.zhanghai.android.files.ftpserver
 
+import java8.nio.file.AccessDeniedException
+import java8.nio.file.DirectoryIteratorException
+import java8.nio.file.LinkOption
+import java8.nio.file.LinkOption.NOFOLLOW_LINKS
+import java8.nio.file.NoSuchFileException
+import java8.nio.file.NotDirectoryException
 import java8.nio.file.Path
 import java8.nio.file.StandardOpenOption
+import java8.nio.file.attribute.BasicFileAttributeView
+import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java8.nio.file.attribute.PosixFileAttributeView
 import me.zhanghai.android.files.provider.common.createDirectory
@@ -24,8 +32,7 @@ import me.zhanghai.android.files.provider.common.newByteChannel
 import me.zhanghai.android.files.provider.common.newDirectoryStream
 import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.newOutputStream
-import me.zhanghai.android.files.provider.common.setLastModifiedTime
-import me.zhanghai.android.files.provider.common.size
+import me.zhanghai.android.files.provider.common.readAttributes
 import org.apache.ftpserver.ftplet.FtpFile
 import org.apache.ftpserver.ftplet.User
 import org.apache.ftpserver.usermanager.impl.WriteRequest
@@ -37,8 +44,44 @@ import java.nio.ByteBuffer
 class ProviderFtpFile(
     private val path: Path,
     private val relativePath: Path,
-    private val user: User
+    private val user: User,
+    private val homeDirectoryPath: Path
 ) : Comparable<ProviderFtpFile>, FtpFile {
+    // The configured root may itself be an alias such as /sdcard. Every path below it
+    // must be checked again when used, including FtpFile instances retained by clients.
+    private fun checkPath(allowMissingLeaf: Boolean = false) {
+        if (!path.startsWith(homeDirectoryPath) || path != path.normalize()) {
+            throw AccessDeniedException(path.toString())
+        }
+        if (path == homeDirectoryPath) return
+        val names = homeDirectoryPath.relativize(path)
+        var current = homeDirectoryPath
+        for (index in 0 until names.nameCount) {
+            current = current.resolve(names.getName(index))
+            val attributes = try {
+                current.readAttributes(BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            } catch (e: NoSuchFileException) {
+                if (allowMissingLeaf && index == names.nameCount - 1) return
+                throw e
+            }
+            if (attributes.isSymbolicLink) throw AccessDeniedException(current.toString())
+            if (index != names.nameCount - 1 && !attributes.isDirectory) {
+                throw NotDirectoryException(current.toString())
+            }
+        }
+    }
+
+    private fun isSafe(allowMissingLeaf: Boolean = false): Boolean =
+        try {
+            checkPath(allowMissingLeaf)
+            true
+        } catch (e: IOException) {
+            false
+        }
+
+    private val linkOptions: Array<LinkOption>
+        get() = if (path == homeDirectoryPath) emptyArray() else arrayOf(NOFOLLOW_LINKS)
+
     override fun getAbsolutePath(): String {
         val path = relativePath.toString()
         return "/$path"
@@ -51,23 +94,23 @@ class ProviderFtpFile(
 
     override fun isHidden(): Boolean = false
 
-    override fun isDirectory(): Boolean = path.isDirectory()
+    override fun isDirectory(): Boolean = isSafe() && path.isDirectory(*linkOptions)
 
-    override fun isFile(): Boolean = path.isRegularFile()
+    override fun isFile(): Boolean = isSafe() && path.isRegularFile(*linkOptions)
 
-    override fun doesExist(): Boolean = path.exists()
+    override fun doesExist(): Boolean = isSafe() && path.exists(*linkOptions)
 
-    override fun isReadable(): Boolean = path.isReadable
+    override fun isReadable(): Boolean = isSafe() && path.isReadable
 
     override fun isWritable(): Boolean {
-        if (user.authorize(WriteRequest(absolutePath)) == null) {
+        if (!isSafe(true) || user.authorize(WriteRequest(absolutePath)) == null) {
             return false
         }
-        return !path.exists() || path.isWritable
+        return !path.exists(*linkOptions) || path.isWritable
     }
 
     override fun isRemovable(): Boolean {
-        if (relativePath.nameCount == 1 && relativePath.getName(0).toString().isEmpty()) {
+        if (path == homeDirectoryPath || !isSafe()) {
             return false
         }
         if (user.authorize(WriteRequest(absolutePath)) == null) {
@@ -78,7 +121,8 @@ class ProviderFtpFile(
 
     override fun getOwnerName(): String =
         try {
-            path.getOwner().name
+            checkPath()
+            path.getOwner(*linkOptions).name
         } catch (ignored: UnsupportedOperationException) {
             null
         } catch (e: IOException) {
@@ -87,15 +131,14 @@ class ProviderFtpFile(
         } ?: "user"
 
     override fun getGroupName(): String {
-        val attributeView = path.getFileAttributeView(PosixFileAttributeView::class.java)
-        return if (attributeView != null) {
-            try {
-                attributeView.readAttributes().group().name
-            } catch (e: IOException) {
-                e.printStackTrace()
-                null
-            }
-        } else {
+        return try {
+            checkPath()
+            path.getFileAttributeView(PosixFileAttributeView::class.java, *linkOptions)
+                ?.readAttributes()?.group()?.name
+        } catch (e: IOException) {
+            e.printStackTrace()
+            null
+        } catch (ignored: UnsupportedOperationException) {
             null
         } ?: "group"
     }
@@ -104,7 +147,8 @@ class ProviderFtpFile(
 
     override fun getLastModified(): Long =
         try {
-            path.getLastModifiedTime().toMillis()
+            checkPath()
+            path.getLastModifiedTime(*linkOptions).toMillis()
         } catch (e: IOException) {
             e.printStackTrace()
             0
@@ -115,7 +159,9 @@ class ProviderFtpFile(
             false
         } else {
             try {
-                path.setLastModifiedTime(FileTime.fromMillis(time))
+                checkPath()
+                path.getFileAttributeView(BasicFileAttributeView::class.java, *linkOptions)!!
+                    .setTimes(FileTime.fromMillis(time), null, null)
                 true
             } catch (e: IOException) {
                 e.printStackTrace()
@@ -125,19 +171,24 @@ class ProviderFtpFile(
 
     override fun getSize(): Long =
         try {
-            path.size()
+            checkPath()
+            path.readAttributes(BasicFileAttributes::class.java, *linkOptions).size()
         } catch (e: IOException) {
             e.printStackTrace()
             0
         }
 
-    override fun getPhysicalFile(): Path = path
+    override fun getPhysicalFile(): Path {
+        checkPath(true)
+        return path
+    }
 
     override fun mkdir(): Boolean =
         if (!isWritable) {
             false
         } else {
             try {
+                checkPath(true)
                 path.createDirectory()
                 true
             } catch (e: IOException) {
@@ -151,6 +202,7 @@ class ProviderFtpFile(
             false
         } else {
             try {
+                checkPath()
                 path.delete()
                 true
             } catch (e: IOException) {
@@ -163,9 +215,12 @@ class ProviderFtpFile(
         if (!(isRemovable && destination.isWritable)) {
             return false
         }
-        val targetPath = (destination as ProviderFtpFile).path
+        val target = destination as? ProviderFtpFile ?: return false
+        if (homeDirectoryPath != target.homeDirectoryPath) return false
         return try {
-            path.moveTo(targetPath)
+            checkPath()
+            target.checkPath(true)
+            path.moveTo(target.path)
             true
         } catch (e: IOException) {
             e.printStackTrace()
@@ -174,15 +229,23 @@ class ProviderFtpFile(
     }
 
     override fun listFiles(): List<ProviderFtpFile>? {
-        val directoryStream = try {
-            path.newDirectoryStream()
+        return try {
+            checkPath()
+            path.newDirectoryStream().use { directoryStream ->
+                directoryStream.mapNotNull { child ->
+                    val file = ProviderFtpFile(
+                        child, homeDirectoryPath.relativize(child), user, homeDirectoryPath
+                    )
+                    file.takeIf { it.isSafe() }
+                }.sorted()
+            }
         } catch (e: IOException) {
             e.printStackTrace()
-            return null
+            null
+        } catch (e: DirectoryIteratorException) {
+            e.printStackTrace()
+            null
         }
-        return directoryStream.map {
-            ProviderFtpFile(path.resolve(it), relativePath.resolve(it), user)
-        }.sorted()
     }
 
     @Throws(IOException::class)
@@ -190,10 +253,12 @@ class ProviderFtpFile(
         if (!isWritable) {
             throw IOException("Not writable: $absolutePath")
         }
+        checkPath(true)
         return if (offset == 0L) {
-            path.newOutputStream()
+            path.newOutputStream(StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE, NOFOLLOW_LINKS)
         } else {
-            val channel = path.newByteChannel(StandardOpenOption.WRITE)
+            val channel = path.newByteChannel(StandardOpenOption.WRITE, NOFOLLOW_LINKS)
             var successful = false
             try {
                 val size = channel.size()
@@ -219,10 +284,11 @@ class ProviderFtpFile(
 
     @Throws(IOException::class)
     override fun createInputStream(offset: Long): InputStream {
+        checkPath()
         return if (offset == 0L) {
-            path.newInputStream()
+            path.newInputStream(NOFOLLOW_LINKS)
         } else {
-            val channel = path.newByteChannel()
+            val channel = path.newByteChannel(StandardOpenOption.READ, NOFOLLOW_LINKS)
             var successful = false
             try {
                 channel.position(offset)

@@ -17,6 +17,9 @@ import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java.io.IOException
+import java.io.File
+import java.util.UUID
+import me.zhanghai.android.files.app.application
 
 internal object ForeignCopyMove {
     @Throws(IOException::class)
@@ -38,38 +41,79 @@ internal object ForeignCopyMove {
         if (!copyOptions.replaceExisting && target.exists(LinkOption.NOFOLLOW_LINKS)) {
             throw FileAlreadyExistsException(source.toString(), target.toString(), null)
         }
+        if (copyOptions.replaceExisting && sourceAttributes.isRegularFile) {
+            if (target.parent == null) {
+                val existing = try {
+                    target.readAttributes(BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    true
+                } catch (_: NoSuchFileException) {
+                    false
+                }
+                source.newInputStream(*linkOptions).use { input ->
+                    RecoverableFileWrite.write(object : RecoverableFileWrite.Target {
+                        override fun openInput() = target.newInputStream()
+                        override fun openOutput() = if (existing) target.newOutputStream()
+                            else target.newOutputStream(StandardOpenOption.CREATE_NEW,
+                                StandardOpenOption.WRITE)
+                    }, existing, target.toUri().toString(),
+                        File(application.filesDir, "file-write-backups")) { output ->
+                        input.copyTo(output, copyOptions.progressIntervalMillis,
+                            copyOptions.progressListener)
+                    }
+                }
+                return
+            }
+            val temporary = target.resolveSibling(".materialfiles-${UUID.randomUUID()}.tmp")
+            var copied = false
+            try {
+                val temporaryOptions = CopyOptions(
+                    false, copyOptions.copyAttributes, false, copyOptions.noFollowLinks,
+                    copyOptions.progressIntervalMillis, copyOptions.progressListener
+                )
+                copy(source, temporary, *temporaryOptions.toArray())
+                copied = true
+                replaceFile(temporary, target)
+            } finally {
+                if (copied) {
+                    try {
+                        temporary.deleteIfExists()
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
+                }
+            }
+            return
+        }
         when {
             sourceAttributes.isRegularFile -> {
-                if (copyOptions.replaceExisting) {
-                    target.deleteIfExists()
-                }
                 val openOptions = if (copyOptions.noFollowLinks) {
                     arrayOf(LinkOption.NOFOLLOW_LINKS)
                 } else {
                     emptyArray()
                 }
-                source.newInputStream(*openOptions).use { inputStream ->
-                    val outputStream = target.newOutputStream(
-                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
-                    )
-                    var successful = false
-                    try {
-                        outputStream.use {
+                var targetCreated = false
+                var successful = false
+                try {
+                    source.newInputStream(*openOptions).use { inputStream ->
+                        target.newOutputStream(
+                            StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
+                        ).use { outputStream ->
+                            targetCreated = true
                             inputStream.copyTo(
-                                it, copyOptions.progressIntervalMillis,
+                                outputStream, copyOptions.progressIntervalMillis,
                                 copyOptions.progressListener
                             )
                         }
-                        successful = true
-                    } finally {
-                        if (!successful) {
-                            try {
-                                target.deleteIfExists()
-                            } catch (e: IOException) {
-                                e.printStackTrace()
-                            } catch (e: UnsupportedOperationException) {
-                                e.printStackTrace()
-                            }
+                    }
+                    successful = true
+                } finally {
+                    if (targetCreated && !successful) {
+                        try {
+                            target.deleteIfExists()
+                        } catch (e: IOException) {
+                            e.printStackTrace()
+                        } catch (e: UnsupportedOperationException) {
+                            e.printStackTrace()
                         }
                     }
                 }
@@ -99,7 +143,6 @@ internal object ForeignCopyMove {
         }
         // We don't take error when copying attribute fatal, so errors will only be logged from
         // now on.
-        val targetAttributeView = target.getFileAttributeView(BasicFileAttributeView::class.java)!!
         val lastModifiedTime = sourceAttributes.lastModifiedTime()
             .takeIf { it != FileTime::class.EPOCH }
         val lastAccessTime = if (copyOptions.copyAttributes) {
@@ -113,7 +156,8 @@ internal object ForeignCopyMove {
             null
         }
         try {
-            targetAttributeView.setTimes(lastModifiedTime, lastAccessTime, creationTime)
+            target.getFileAttributeView(BasicFileAttributeView::class.java)
+                ?.setTimes(lastModifiedTime, lastAccessTime, creationTime)
         } catch (e: IOException) {
             e.printStackTrace()
         } catch (e: UnsupportedOperationException) {
@@ -139,28 +183,7 @@ internal object ForeignCopyMove {
             ).toArray()
         }
         copy(source, target, *optionsForCopy)
-        try {
-            source.delete()
-        } catch (e: IOException) {
-            if (e !is NoSuchFileException) {
-                try {
-                    target.delete()
-                } catch (e2: IOException) {
-                    e.addSuppressed(e2)
-                } catch (e2: UnsupportedOperationException) {
-                    e.addSuppressed(e2)
-                }
-            }
-            throw e
-        } catch (e: UnsupportedOperationException) {
-            try {
-                target.delete()
-            } catch (e2: IOException) {
-                e.addSuppressed(e2)
-            } catch (e2: UnsupportedOperationException) {
-                e.addSuppressed(e2)
-            }
-            throw e
-        }
+        // The completed target replaces its old contents and must remain recoverable.
+        source.delete()
     }
 }

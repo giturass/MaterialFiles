@@ -70,12 +70,15 @@ import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.viewModels
 import java.nio.charset.Charset
 import java.util.Locale
+import java.util.UUID
 
 class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     ConfirmCloseDialogFragment.Listener {
     private val args by args<Args>()
     private lateinit var argsFile: Path
-    private val viewModel by viewModels { { SoraEditorViewModel(argsFile) } }
+    private val viewModel by viewModels {
+        { SoraEditorViewModel(argsFile, requireContext().applicationContext, args.draftId) }
+    }
     private val saveAsLauncher =
         registerForActivityResult(FileListActivity.CreateFileContract()) { path ->
             if (path != null && _binding != null) {
@@ -106,8 +109,10 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         override fun handleOnBackPressed() {
             if (viewModel.searchVisible) {
                 searchController?.close()
-            } else {
+            } else if (viewModel.isTextChanged.value) {
                 ConfirmCloseDialogFragment.show(this@SoraEditorFragment)
+            } else {
+                finish()
             }
         }
     }
@@ -390,7 +395,13 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     override fun onSaveInstanceState(outState: Bundle) {
         saveViewState()
+        if (this::argsFile.isInitialized) viewModel.flushDraft()
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onStop() {
+        if (this::argsFile.isInitialized) viewModel.flushDraft()
+        super.onStop()
     }
 
     override fun onDestroyView() {
@@ -557,7 +568,7 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     }
 
     private fun updateBackCallback() {
-        onBackPressedCallback.isEnabled = viewModel.searchVisible || viewModel.isTextChanged.value
+        onBackPressedCallback.isEnabled = true
         _binding?.symbolScrollView?.isVisible = !viewModel.isReadOnly && !viewModel.searchVisible
     }
 
@@ -693,7 +704,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     override fun reload() {
         if (!viewModel.writeFileState.value.isReady) return
-        viewModel.isTextChanged.value = false
         viewModel.reload()
     }
 
@@ -727,17 +737,37 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
                 showToast(R.string.text_editor_save_success)
                 viewModel.finishWritingFile()
             }
-            is ActionState.Error -> viewModel.finishWritingFile()
+            is ActionState.Error -> {
+                if (state.throwable !is SoraEditorViewModel.WriteFailureAlreadyReported) {
+                    showToast(state.throwable.message ?: state.throwable.toString())
+                }
+                viewModel.finishWritingFile()
+            }
         }
         updateMenu()
     }
 
     override fun finish() {
-        requireActivity().finish()
+        if (!this::argsFile.isInitialized) {
+            requireActivity().finish()
+            return
+        }
+        binding.editor.setEditable(false)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                viewModel.discardDraft()
+                requireActivity().finish()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showToast(e.toString())
+                updateEditability()
+            }
+        }
     }
 
     @Parcelize
-    class Args(val intent: Intent) : ParcelableArgs
+    class Args(val intent: Intent, val draftId: String = UUID.randomUUID().toString()) : ParcelableArgs
 
     companion object {
         private const val ENCODING_GROUP = 1

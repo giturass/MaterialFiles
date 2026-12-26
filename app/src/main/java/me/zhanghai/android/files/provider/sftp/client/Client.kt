@@ -8,6 +8,7 @@ package me.zhanghai.android.files.provider.sftp.client
 import java8.nio.channels.SeekableByteChannel
 import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
+import me.zhanghai.android.files.provider.sftp.SftpHostKeyRequiredException
 import me.zhanghai.android.files.util.closeSafe
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.sftp.FileAttributes
@@ -17,9 +18,6 @@ import net.schmizz.sshj.sftp.RemoteFile
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
-import net.schmizz.sshj.transport.TransportException
-import net.schmizz.sshj.transport.verification.PromiscuousVerifier
-import net.schmizz.sshj.userauth.UserAuthException
 import java.io.IOException
 import java.util.Collections
 import java.util.WeakHashMap
@@ -226,7 +224,7 @@ object Client {
     @Throws(ClientException::class)
     private fun getClient(authority: Authority): SFTPClient {
         synchronized(clients) {
-            var client = clients[authority]
+            val client = clients[authority]
             if (client != null) {
                 if (client.sftpEngine.subsystem.isOpen) {
                     return client
@@ -237,25 +235,20 @@ object Client {
             }
             val authentication = authenticator.getAuthentication(authority)
                 ?: throw ClientException("No authentication found for $authority")
-            val sshClient = SSHClient().apply { addHostKeyVerifier(PromiscuousVerifier()) }
-            try {
+            val verifier = SftpHostKeyVerifier(authority.host, authority.port, SftpHostKeys.trust)
+            val sshClient = SSHClient().apply { addHostKeyVerifier(verifier) }
+            val connectedClient = try {
                 sshClient.connect(authority.host, authority.port)
+                sshClient.auth(authority.username, authentication.toAuthMethod())
+                sshClient.newSFTPClient()
             } catch (e: IOException) {
                 sshClient.closeSafe()
-                throw ClientException(e)
+                throw ClientException(verifier.failure ?: verifier.challenge?.let {
+                    SftpHostKeyRequiredException(it)
+                } ?: e)
             }
-            try {
-                sshClient.auth(authority.username, authentication.toAuthMethod())
-            } catch (e: UserAuthException) {
-                sshClient.closeSafe()
-                throw ClientException(e)
-            } catch (e: TransportException) {
-                sshClient.closeSafe()
-                throw ClientException(e)
-            }
-            client = sshClient.newSFTPClient()
-            clients[authority] = client
-            return client
+            clients[authority] = connectedClient
+            return connectedClient
         }
     }
 

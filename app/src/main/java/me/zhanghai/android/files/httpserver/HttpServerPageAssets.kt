@@ -34,7 +34,6 @@ internal object HttpServerPageAssets {
         .brand { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 700; letter-spacing: -.3px; }
         .brand-icon { display: grid; place-items: center; width: 42px; height: 42px; background: var(--accent); color: white; border-radius: 13px; }
         .brand-icon svg { width: 27px; height: 27px; }
-        .brand small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); font-weight: 400; letter-spacing: 1px; }
         .connection { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
         .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
         .mode, .badge { border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font-size: 12px; }
@@ -47,6 +46,7 @@ internal object HttpServerPageAssets {
         .main-actions { display: flex; gap: 10px; }
         .main-actions button { padding: 8px 13px; }
         .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 22px; align-items: start; }
+        body[data-writable="false"] .workspace { grid-template-columns: minmax(0, 1fr); }
         .panel { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
         .files-panel { min-height: 430px; }
         .toolbar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
@@ -122,13 +122,8 @@ internal object HttpServerPageAssets {
         progress::-webkit-progress-value { background: var(--accent); }
         progress::-moz-progress-bar { background: var(--accent); }
         .queue-empty { padding: 30px 0 12px; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.9; }
-        .read-only-panel { padding: 24px; line-height: 1.8; }
-        .read-only-panel h2 { margin: 12px 0; }
-        .read-only-panel p { color: var(--muted); }
         .notice { position: sticky; top: 8px; z-index: 21; max-height: 30dvh; overflow: auto; padding: 13px 16px; margin-bottom: 14px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); overflow-wrap: anywhere; }
         .notice.error { color: var(--danger); }
-        footer { padding-top: 28px; color: var(--muted); font-size: 11px; text-align: center; }
-        footer span { padding: 0 8px; }
         dialog { width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 26px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--text); box-shadow: 0 24px 100px #0003; }
         dialog::backdrop { background: #13213d80; backdrop-filter: blur(3px); }
         dialog h2 { font-size: 19px; margin-bottom: 14px; overflow-wrap: anywhere; }
@@ -146,7 +141,6 @@ internal object HttpServerPageAssets {
         #preview-text { margin: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font: 13px/1.75 ui-monospace, "SFMono-Regular", Consolas, monospace; }
         #preview-status { margin: 50px 0; color: var(--muted); }
         .preview-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; }
-        .preview-footer .hint { margin: 0; }
         @media (prefers-color-scheme: dark) {
           :root { --bg: #141923; --surface: #1d2431; --soft: #232c3c; --text: #e1e8f6; --muted: #9ba9c2; --line: #303c51; --accent: #9ab7ff; --accent-soft: #2a3958; --danger: #ff9da7; --green: #74d1b1; --shadow: none; }
           .primary, .primary:hover { color: #12264c; }
@@ -188,6 +182,11 @@ internal object HttpServerPageAssets {
         let navigation = 0;
         let navigationController;
         let noticeTimer;
+        let sortedContainer;
+        let sortedRows = [];
+        let sortedBy;
+        const rowNames = new WeakMap();
+        const formattedTimes = new WeakMap();
         const collator = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
         const currentPath = () => byId('browser').dataset.path;
         const fileRows = () => Array.from(document.querySelectorAll('.file-row'));
@@ -210,18 +209,24 @@ internal object HttpServerPageAssets {
           const query = byId('search').value.toLocaleLowerCase();
           const sort = byId('sort').value;
           const rows = fileRows();
-          rows.sort((a, b) => {
-            const directory = Number(b.dataset.directory === 'true') - Number(a.dataset.directory === 'true');
-            if (directory) return directory;
-            const name = collator.compare(a.dataset.name, b.dataset.name);
-            if (sort === 'size' || sort === 'modified') return Number(b.dataset[sort]) - Number(a.dataset[sort]) || name;
-            return sort === 'name-desc' ? -name : name;
-          });
+          const container = byId('entries');
+          if (container !== sortedContainer || sort !== sortedBy || rows.length !== sortedRows.length ||
+              rows.some((row, index) => row !== sortedRows[index])) {
+            rows.sort((a, b) => {
+              const directory = Number(b.dataset.directory === 'true') - Number(a.dataset.directory === 'true');
+              if (directory) return directory;
+              const name = collator.compare(a.dataset.name, b.dataset.name);
+              if (sort === 'size' || sort === 'modified') return Number(b.dataset[sort]) - Number(a.dataset[sort]) || name;
+              return sort === 'name-desc' ? -name : name;
+            });
+            for (const row of rows) container.append(row);
+            sortedContainer = container; sortedBy = sort; sortedRows = rows;
+          }
           let visible = 0;
           for (const row of rows) {
-            row.hidden = !row.dataset.name.toLocaleLowerCase().includes(query);
+            if (!rowNames.has(row)) rowNames.set(row, row.dataset.name.toLocaleLowerCase());
+            row.hidden = !rowNames.get(row).includes(query);
             if (!row.hidden) ++visible;
-            byId('entries').append(row);
           }
           byId('empty').hidden = rows.length !== 0;
           byId('no-results').hidden = !rows.length || visible !== 0;
@@ -232,12 +237,14 @@ internal object HttpServerPageAssets {
           for (const row of rows) if (selection.has(row.dataset.url)) selection.set(row.dataset.url, {...row.dataset});
           updateSelection();
           for (const time of document.querySelectorAll('[data-time]')) {
+            if (formattedTimes.get(time) === time.dataset.time) continue;
             const date = new Date(Number(time.dataset.time));
             if (Number(time.dataset.time) > 0 && !isNaN(date.getTime())) {
               time.textContent = date.toLocaleString('zh-CN', {year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'});
               time.dateTime = date.toISOString();
               time.title = date.toLocaleString();
             }
+            formattedTimes.set(time, time.dataset.time);
           }
         }
         function canPaste() {
@@ -265,16 +272,13 @@ internal object HttpServerPageAssets {
           byId('selection-count').textContent = batchProgress || (entries.length ? '已选 ' + entries.length + ' 项' : '未选择');
           byId('selection-clear').disabled = busy || !entries.length;
           byId('selection-download').disabled = busy || !singleFile;
-          byId('selection-download').title = '选择一个文件后下载';
           if (writable) {
             for (const action of ['copy', 'cut', 'delete']) byId('selection-' + action).disabled = busy || !entries.length;
             byId('selection-rename').disabled = busy || entries.length !== 1;
-            byId('selection-rename').title = '选择一个项目后重命名';
             byId('selection-paste').disabled = busy || !canPaste();
-            byId('selection-paste').title = canPaste() ? '粘贴到当前文件夹' : '复制或剪切后，进入其他目标文件夹粘贴';
             byId('clipboard-panel').hidden = !clipboard;
             byId('clipboard-clear').disabled = busy;
-            if (clipboard) byId('clipboard-status').textContent = (clipboard.action === 'move' ? '待剪切 ' : '待复制 ') + clipboard.entries.length + ' 项 · ' + (canPaste() ? '粘贴到当前文件夹' : '进入其他目标文件夹后粘贴');
+            if (clipboard) byId('clipboard-status').textContent = (clipboard.action === 'move' ? '待剪切 ' : '待复制 ') + clipboard.entries.length + ' 项';
           }
         }
         function toggleSelection(row, checked = !selection.has(row.dataset.url)) {
@@ -402,7 +406,8 @@ internal object HttpServerPageAssets {
           management = {action, url: entry.url || currentPath(), entries};
           const deleting = action === 'delete';
           byId('manage-title').textContent = deleting ? '删除 ' + entries.length + ' 个项目' : action === 'rename' ? '重命名' : '新建文件夹';
-          byId('manage-description').textContent = deleting ? '确定删除' + (entries.length === 1 ? '「' + entries[0].name + '」' : '选中的 ' + entries.length + ' 个项目') + (entries.some(item => item.directory === 'true') ? '及文件夹中的全部内容' : '') + '？此操作无法撤销。' : '名称不能包含 /、\\，也不能是 . 或 ..。同名项目不会被覆盖。';
+          byId('manage-description').hidden = !deleting;
+          byId('manage-description').textContent = deleting ? '确定删除' + (entries.length === 1 ? '「' + entries[0].name + '」' : '选中的 ' + entries.length + ' 个项目') + (entries.some(item => item.directory === 'true') ? '及文件夹中的全部内容' : '') + '？此操作无法撤销。' : '';
           byId('name-label').hidden = deleting;
           byId('entry-name').hidden = byId('entry-name').disabled = deleting;
           byId('entry-name').value = action === 'rename' ? entry.name : '';
@@ -603,7 +608,7 @@ internal object HttpServerPageAssets {
           byId('preview-image').alt = entry.name;
           byId('preview-status').hidden = false;
           byId('preview-status').textContent = '正在加载…';
-          byId('preview-note').textContent = isImage ? '最大支持 20 MiB 的图片' : '文本最多预览前 256 KiB';
+          byId('preview-note').textContent = '';
           if (!byId('preview-dialog').open) byId('preview-dialog').showModal();
           try {
             if (isImage && Number(entry.size) > limit) throw new Error('图片超过 20 MiB，请下载后查看');
@@ -632,7 +637,7 @@ internal object HttpServerPageAssets {
               byId('preview-text').textContent = new TextDecoder(encoding).decode(bytes, {stream: truncated});
               byId('preview-text').hidden = false;
               byId('preview-status').hidden = true;
-              byId('preview-note').textContent = (truncated ? '仅显示前 256 KiB · ' : '') + encoding.toUpperCase() + ' · 只读预览';
+              byId('preview-note').textContent = (truncated ? '仅显示前 256 KiB · ' : '') + encoding.toUpperCase();
             }
           } catch (error) {
             if (!controller.signal.aborted) {

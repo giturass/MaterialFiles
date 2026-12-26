@@ -570,6 +570,12 @@
     <string name="storage_edit_sftp_server_private_key_password_error_invalid">无效私钥密码</string>
     <string name="storage_edit_sftp_server_connect_and_add">连接并添加</string>
     <string name="storage_edit_sftp_server_add">添加</string>
+    <string name="sftp_host_key_title">确认 SFTP 主机密钥</string>
+    <string name="sftp_host_key_changed_title">SFTP 主机密钥已变更</string>
+    <string name="sftp_host_key_changed_warning">主机身份可能被冒用。</string>
+    <string name="sftp_host_key_trust">信任</string>
+    <string name="sftp_host_key_reject">拒绝</string>
+    <string name="sftp_host_key_save_failed">无法保存主机密钥。</string>
     <string name="storage_add_lan_smb_server_title" translatable="false">@string/storage_edit_smb_server_title_add</string>
     <string name="storage_add_lan_smb_server_loading">正在搜索 SMB 服务器…</string>
     <string name="storage_add_lan_smb_server_add">手动添加</string>

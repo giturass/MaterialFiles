@@ -227,6 +227,49 @@ test('filter and sort keep folders first and compare numeric names naturally', (
     assert.equal(h.ids.get('no-results').hidden, false);
 });
 
+test('search reuses row ordering and formatted dates while sorting and refresh invalidate the cache', async () => {
+    const h = harness();
+    let comparisons = 0;
+    let appends = 0;
+    let dateFormats = 0;
+    const collator = h.run('collator');
+    const compare = collator.compare;
+    Object.defineProperty(collator, 'compare', {value: (...args) => { ++comparisons; return compare(...args); }});
+    h.context.Date = class extends Date {
+        toLocaleString(...args) { ++dateFormats; return super.toLocaleString(...args); }
+    };
+    const entries = h.ids.get('entries');
+    const append = entries.append;
+    entries.append = function (...nodes) { ++appends; append.apply(this, nodes); };
+    const times = [];
+    const querySelectorAll = h.document.querySelectorAll;
+    h.document.querySelectorAll = selector => selector === '[data-time]' ? times : querySelectorAll(selector);
+    for (const name of ['10.txt', '2.txt']) {
+        const entry = row(name);
+        const time = new Element('time');
+        time.dataset.time = '1000';
+        entry.append(time); times.push(time); entries.append(entry);
+    }
+    h.context.applyFilter();
+    assert.deepEqual(entries.children.map(entry => entry.dataset.name), ['2.txt', '10.txt']);
+    const before = {comparisons, appends, dateFormats};
+    for (const query of ['txt', '2', '']) {
+        h.ids.get('search').value = query;
+        h.ids.get('search').dispatch('input');
+    }
+    assert.deepEqual({comparisons, appends, dateFormats}, before);
+    h.ids.get('sort').value = 'name-desc';
+    h.ids.get('sort').dispatch('change');
+    assert.deepEqual(entries.children.map(entry => entry.dataset.name), ['10.txt', '2.txt']);
+    assert.ok(comparisons > before.comparisons);
+    assert.equal(dateFormats, before.dateFormats);
+    const fresh = [row('2.txt'), row('10.txt')];
+    h.directories.set('/', fresh);
+    await h.context.loadDirectory('/');
+    assert.deepEqual(entries.children.map(entry => entry.dataset.name), ['10.txt', '2.txt']);
+    assert.equal(entries.children[0], fresh[1]);
+});
+
 test('row and checkbox selection update the bottom bar, and select-all only selects visible rows', () => {
     const h = harness();
     const folder = row('folder', true);

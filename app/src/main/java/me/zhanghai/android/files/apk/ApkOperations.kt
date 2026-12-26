@@ -702,19 +702,48 @@ object ApkOperations {
                     val cache = File(context.cacheDir, "apk-signing").canonicalFile
                     ensureDirectory(cache)
                     // Exclusive process/thread locking guarantees these belong to interrupted jobs.
-                    cache.listFiles().orEmpty().filter { it.name.startsWith("job-") }
-                        .forEach(::deleteOwnedTree)
+                    val pendingWorkspaces = pendingRecoveryWorkspaces(context)
+                    if (pendingWorkspaces != null) {
+                        cache.listFiles().orEmpty().filter {
+                            it.name.startsWith("job-") && it !in pendingWorkspaces
+                        }.forEach(::deleteOwnedTree)
+                    }
                     val directory = File(cache, "job-${UUID.randomUUID()}")
                     ensureDirectory(directory)
                     try {
                         return action(directory)
                     } finally {
-                        deleteOwnedTree(directory)
+                        // A failed rollback still needs its verified bytes on the next retry.
+                        pendingRecoveryWorkspaces(context)?.let {
+                            if (directory !in it) deleteOwnedTree(directory)
+                        }
                     }
                 }
             }
         } finally {
             operationLock.unlock()
+        }
+    }
+
+    /** Null means that an unreadable journal may still refer to one of the workspaces. */
+    private fun pendingRecoveryWorkspaces(context: Context): Set<File>? {
+        return try {
+            val cache = File(context.cacheDir, "apk-signing").canonicalFile
+            val workspaces = mutableSetOf<File>()
+            for (directory in listOf(journalDirectory(context), keyExportJournalDirectory(context))) {
+                val journals = directory.listFiles() ?: return null
+                for (journal in journals.filter { it.name.endsWith(".json") }) {
+                    if (journal.length() > 64 * 1024) return null
+                    val source = JSONObject(journal.readText()).optString("source")
+                        .takeIf { it.isNotEmpty() }?.let(::File) ?: continue
+                    source.parentFile?.takeIf {
+                        it.parentFile == cache && it.name.startsWith("job-")
+                    }?.let(workspaces::add)
+                }
+            }
+            workspaces
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1332,7 +1361,7 @@ object ApkOperations {
                 val trustedSource = source?.takeIf {
                     it.parentFile?.parentFile == cache
                         && it.parentFile?.name?.startsWith("job-") == true
-                        && it.name == "verified.apk"
+                        && it.name in setOf("verified.apk", "project.zip")
                 }
                 return OwnedOutput(
                     File(json.getString("path")), json.getLong("device"), json.getLong("inode"),

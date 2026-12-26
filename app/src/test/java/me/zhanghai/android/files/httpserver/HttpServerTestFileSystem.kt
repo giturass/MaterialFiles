@@ -17,6 +17,7 @@ import java8.nio.file.attribute.FileAttributeView
 import java8.nio.file.attribute.FileTime
 import java8.nio.file.spi.FileSystemProvider
 import java.io.ByteArrayOutputStream
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.lang.reflect.Proxy
@@ -28,16 +29,30 @@ import java.util.concurrent.ConcurrentHashMap
 internal class HttpServerTestFileSystem : FileSystem() {
     val files = ConcurrentHashMap<String, ByteArray>()
     var onOpen: (String) -> Unit = {}
+    var onInputClose: (String) -> Unit = {}
+    var onMove: (String, String) -> Unit = { _, _ -> }
+    var directoryStreamsOpened = 0
+    var directoryStreamsClosed = 0
+    var onDirectoryIteration: () -> Unit = {}
+    var lastInputOptions = emptyList<OpenOption>()
+    var lastOutputOptions = emptyList<OpenOption>()
     val directories = ConcurrentHashMap.newKeySet<String>().apply { addAll(listOf("/", "/folder")) }
     val symbolicLinks = ConcurrentHashMap.newKeySet<String>()
 
     private val provider = object : FileSystemProvider() {
         override fun getScheme(): String = "http-test"
 
-        override fun newInputStream(path: Path, vararg options: OpenOption): InputStream =
-            (files[path.toString()] ?: throw NoSuchFileException(path.toString())).inputStream()
+        override fun newInputStream(path: Path, vararg options: OpenOption): InputStream {
+            lastInputOptions = options.toList()
+            val name = path.toString()
+            val bytes = files[name] ?: throw NoSuchFileException(name)
+            return object : ByteArrayInputStream(bytes) {
+                override fun close() { super.close(); onInputClose(name) }
+            }
+        }
 
         override fun newOutputStream(path: Path, vararg options: OpenOption): OutputStream {
+            lastOutputOptions = options.toList()
             val name = path.toString()
             if (CREATE_NEW in options && exists(name)) {
                 throw FileAlreadyExistsException(name)
@@ -58,9 +73,13 @@ internal class HttpServerTestFileSystem : FileSystem() {
             val children = (directories + files.keys + symbolicLinks).filter {
                 Paths.get(it).parent?.toString() == dir.toString()
             }.map { this@HttpServerTestFileSystem.getPath(it) }.filter { filter.accept(it) }
+            ++directoryStreamsOpened
             return object : DirectoryStream<Path> {
-                override fun iterator(): MutableIterator<Path> = children.toMutableList().iterator()
-                override fun close() {}
+                override fun iterator(): MutableIterator<Path> {
+                    onDirectoryIteration()
+                    return children.toMutableList().iterator()
+                }
+                override fun close() { ++directoryStreamsClosed }
             }
         }
 
@@ -109,6 +128,7 @@ internal class HttpServerTestFileSystem : FileSystem() {
         override fun move(source: Path, target: Path, vararg options: CopyOption) {
             val from = source.toString()
             val to = target.toString()
+            onMove(from, to)
             if (!exists(from)) throw NoSuchFileException(from)
             if (exists(to)) throw FileAlreadyExistsException(to)
             requireParent(to)
@@ -145,7 +165,9 @@ internal class HttpServerTestFileSystem : FileSystem() {
         override fun isSameFile(path: Path, other: Path): Boolean = path == other
         override fun isHidden(path: Path): Boolean = false
         override fun getFileStore(path: Path): Nothing = unsupported()
-        override fun checkAccess(path: Path, vararg modes: AccessMode): Nothing = unsupported()
+        override fun checkAccess(path: Path, vararg modes: AccessMode) {
+            if (!exists(path.toString())) throw NoSuchFileException(path.toString())
+        }
         override fun <V : FileAttributeView> getFileAttributeView(
             path: Path, type: Class<V>, vararg options: LinkOption
         ): V? = null
@@ -167,7 +189,13 @@ internal class HttpServerTestFileSystem : FileSystem() {
                 "toAbsolutePath" -> getPath(nioPath.toAbsolutePath().toString())
                 "normalize" -> getPath(nioPath.toString())
                 "resolve" -> getPath(nioPath.resolve(args!![0].toString()).toString())
+                "resolveSibling" -> getPath(nioPath.resolveSibling(args!![0].toString()).toString())
+                "toUri" -> URI("http-test", null, nioPath.toString(), null)
+                "relativize" -> getPath(nioPath.relativize(Paths.get(args!![0].toString())).toString())
+                "getNameCount" -> nioPath.nameCount
+                "getName" -> getPath(nioPath.getName(args!![0] as Int).toString())
                 "getFileName" -> nioPath.fileName?.let { getPath(it.toString()) }
+                "getParent" -> nioPath.parent?.let { getPath(it.toString()) }
                 "startsWith" -> nioPath.startsWith(args!![0].toString())
                 "hashCode" -> nioPath.hashCode()
                 "equals" -> (args!![0] as? Path)?.let {

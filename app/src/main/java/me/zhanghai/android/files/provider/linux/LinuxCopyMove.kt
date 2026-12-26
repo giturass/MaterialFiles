@@ -18,6 +18,7 @@ import me.zhanghai.android.files.provider.linux.syscall.Syscall
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.UUID
 
 internal object LinuxCopyMove {
     private const val SEND_FILE_COUNT = 8 * 1024
@@ -53,6 +54,37 @@ internal object LinuxCopyMove {
             }
             // Symbolic links may not be supported so we cannot simply remove the target here.
         }
+        // Finish the new payload before replacing an existing file. rename() keeps the old
+        // directory entry intact if copying, closing or publication fails.
+        if (copyOptions.replaceExisting
+            && (OsConstants.S_ISREG(sourceStat.st_mode) || OsConstants.S_ISLNK(sourceStat.st_mode))) {
+            val separator = target.lastIndexOf('/'.code.toByte())
+            val temporary = target.substring(0, separator + 1) +
+                (".materialfiles-${UUID.randomUUID()}.tmp").toByteString()
+            var copied = false
+            try {
+                copy(source, temporary, CopyOptions(
+                    false, copyOptions.copyAttributes, false, copyOptions.noFollowLinks,
+                    copyOptions.progressIntervalMillis, copyOptions.progressListener
+                ))
+                copied = true
+                throwIfInterrupted()
+                try {
+                    Syscall.rename(temporary, target)
+                } catch (e: SyscallException) {
+                    throw e.toFileSystemException(source.toString(), target.toString())
+                }
+            } finally {
+                if (copied) {
+                    try {
+                        Syscall.remove(temporary)
+                    } catch (e: SyscallException) {
+                        if (e.errno != OsConstants.ENOENT) e.printStackTrace()
+                    }
+                }
+            }
+            return
+        }
         if (OsConstants.S_ISREG(sourceStat.st_mode)) {
             if (targetStat != null) {
                 try {
@@ -68,6 +100,7 @@ internal object LinuxCopyMove {
             } catch (e: SyscallException) {
                 throw e.toFileSystemException(source.toString())
             }
+            var targetCreated = false
             try {
                 var targetFlags = (OsConstants.O_WRONLY or OsConstants.O_TRUNC
                     or OsConstants.O_CREAT)
@@ -80,6 +113,7 @@ internal object LinuxCopyMove {
                     e.maybeThrowInvalidFileNameException(target.toString())
                     throw e.toFileSystemException(target.toString())
                 }
+                targetCreated = true
                 var successful = false
                 try {
                     val progressIntervalMillis = copyOptions.progressIntervalMillis
@@ -111,6 +145,7 @@ internal object LinuxCopyMove {
                     try {
                         Syscall.close(targetFd)
                     } catch (e: SyscallException) {
+                        successful = false
                         throw e.toFileSystemException(target.toString())
                     } finally {
                         if (!successful) {
@@ -126,6 +161,13 @@ internal object LinuxCopyMove {
                 try {
                     Syscall.close(sourceFd)
                 } catch (e: SyscallException) {
+                    if (targetCreated) {
+                        try {
+                            Syscall.remove(target)
+                        } catch (cleanupError: SyscallException) {
+                            if (cleanupError.errno != OsConstants.ENOENT) e.addSuppressed(cleanupError)
+                        }
+                    }
                     throw e.toFileSystemException(source.toString())
                 }
             }
@@ -170,9 +212,10 @@ internal object LinuxCopyMove {
                         e2.addSuppressed(e.toFileSystemException(target.toString()))
                         throw e2.toFileSystemException(target.toString())
                     }
+                } else {
+                    e.maybeThrowInvalidFileNameException(target.toString())
+                    throw e.toFileSystemException(target.toString())
                 }
-                e.maybeThrowInvalidFileNameException(target.toString())
-                throw e.toFileSystemException(target.toString())
             }
             copyOptions.progressListener?.invoke(sourceStat.st_size)
         } else {
@@ -216,7 +259,7 @@ internal object LinuxCopyMove {
                 if (!(copyOptions.copyAttributes || xattrName.startsWith(XATTR_NAME_PREFIX_USER))) {
                     continue
                 }
-                val xattrValue = Syscall.lgetxattr(target, xattrName)
+                val xattrValue = Syscall.lgetxattr(source, xattrName)
                 Syscall.lsetxattr(target, xattrName, xattrValue, 0)
             }
         } catch (e: SyscallException) {
@@ -255,11 +298,6 @@ internal object LinuxCopyMove {
             if (!copyOptions.replaceExisting) {
                 throw FileAlreadyExistsException(source.toString(), target.toString(), null)
             }
-            try {
-                Syscall.remove(target)
-            } catch (e: SyscallException) {
-                throw e.toFileSystemException(target.toString())
-            }
         }
         var renameSuccessful = false
         try {
@@ -291,13 +329,7 @@ internal object LinuxCopyMove {
         try {
             Syscall.remove(source)
         } catch (e: SyscallException) {
-            if (e.errno != OsConstants.ENOENT) {
-                try {
-                    Syscall.remove(target)
-                } catch (e2: SyscallException) {
-                    e.addSuppressed(e2.toFileSystemException(target.toString()))
-                }
-            }
+            // Publication succeeded. Keep the completed target if removing the source fails.
             throw e.toFileSystemException(source.toString())
         }
     }

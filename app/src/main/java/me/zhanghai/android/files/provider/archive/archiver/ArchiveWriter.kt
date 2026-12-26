@@ -89,9 +89,16 @@ class ArchiveWriter @Throws(IOException::class) constructor(
         check(!closed && !written) { "Archive entries must be supplied in one batch" }
         written = true
         val ownerThread = Thread.currentThread()
+        val names = mutableSetOf<String>()
         val sources = entries.map { (file, name) ->
             checkInterrupted(ownerThread)
-            Source(file, name.toString())
+            val entryName = name.toString()
+            val normalizedName = ArchiveReader.safeEntryName(entryName)
+                ?: throw IOException("Invalid archive entry name: $entryName")
+            if (!names.add(normalizedName)) {
+                throw IOException("归档路径重名：$entryName")
+            }
+            Source(file, entryName)
         }
         if (format.singleFileOnly
             && (sources.size != 1 || !sources.single().attributes.isRegularFile)) {

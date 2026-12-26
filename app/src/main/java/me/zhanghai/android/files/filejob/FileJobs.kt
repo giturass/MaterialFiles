@@ -2514,7 +2514,17 @@ class WriteFileJob(
 ) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
-        val successful = write(file, content)
+        var successful = false
+        try {
+            successful = write(file, content)
+        } finally {
+            notifyFinished(successful)
+        }
+    }
+
+    override fun onCancelledBeforeRun() = notifyFinished(false)
+
+    private fun notifyFinished(successful: Boolean) {
         listener?.let { mainExecutor.execute { it(successful) } }
     }
 }
@@ -2530,7 +2540,7 @@ private fun FileJob.write(file: Path, content: ByteArray): Boolean {
         retry = false
         val transferInfo = TransferInfo(scanInfo, file)
         try {
-            file.newOutputStream().use { outputStream ->
+            writeFileSafely(file, java.io.File(service.filesDir, "file-write-backups")) { outputStream ->
                 ByteArrayInputStream(content).copyTo(outputStream, PROGRESS_INTERVAL_MILLIS) {
                     transferInfo.addToTransferredSize(it)
                     postWriteNotification(transferInfo)
@@ -2541,6 +2551,10 @@ private fun FileJob.write(file: Path, content: ByteArray): Boolean {
             throw e
         } catch (e: IOException) {
             e.printStackTrace()
+            if (e is me.zhanghai.android.files.provider.common.RecoverableFileWrite.RecoveryException) {
+                mainExecutor.execute { service.showToast(e.message.orEmpty()) }
+                return false
+            }
             if (e is UserActionRequiredException) {
                 val result = showUserAction(e)
                 if (result) {

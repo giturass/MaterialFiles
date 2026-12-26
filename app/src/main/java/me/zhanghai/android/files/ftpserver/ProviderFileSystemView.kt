@@ -16,9 +16,10 @@ class ProviderFileSystemView(private val user: User) : FileSystemView {
     private var workingDirectory: ProviderFtpFile
 
     init {
-        val homeDirectoryPath = Paths.get(URI.create(user.homeDirectory))
+        val homeDirectoryPath = Paths.get(URI.create(user.homeDirectory)).toAbsolutePath().normalize()
         homeDirectory = ProviderFtpFile(
-            homeDirectoryPath, homeDirectoryPath.relativize(homeDirectoryPath), user
+            homeDirectoryPath, homeDirectoryPath.relativize(homeDirectoryPath), user,
+            homeDirectoryPath
         )
         workingDirectory = homeDirectory
     }
@@ -45,7 +46,9 @@ class ProviderFileSystemView(private val user: User) : FileSystemView {
         if (!filePath.startsWith(homeDirectoryPath)) {
             return homeDirectory
         }
-        return ProviderFtpFile(filePath, homeDirectoryPath.relativize(filePath), user)
+        return ProviderFtpFile(
+            filePath, homeDirectoryPath.relativize(filePath), user, homeDirectoryPath
+        )
     }
 
     override fun isRandomAccessible(): Boolean =

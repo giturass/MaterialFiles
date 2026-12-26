@@ -15,6 +15,7 @@ import java8.nio.file.NotDirectoryException
 import me.zhanghai.android.files.provider.common.InvalidFileNameException
 import me.zhanghai.android.files.provider.common.IsDirectoryException
 import me.zhanghai.android.files.provider.common.ReadOnlyFileSystemException
+import me.zhanghai.android.files.provider.common.UserActionRequiredException
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPException
 
@@ -29,8 +30,9 @@ class ClientException : Exception {
 
     private val statusCode: Response.StatusCode? = (cause as? SFTPException)?.statusCode
 
-    fun toFileSystemException(file: String?, other: String? = null): FileSystemException =
-        when (statusCode) {
+    fun toFileSystemException(file: String?, other: String? = null): FileSystemException {
+        (cause as? UserActionRequiredException)?.let { return it }
+        return when (statusCode) {
             Response.StatusCode.NO_SUCH_FILE, Response.StatusCode.NO_SUCH_PATH,
             Response.StatusCode.DELETE_PENDING -> NoSuchFileException(file, other, message)
             Response.StatusCode.PERMISSION_DENIED, Response.StatusCode.CANNOT_DELETE ->
@@ -45,4 +47,5 @@ class ClientException : Exception {
             Response.StatusCode.FILE_IS_A_DIRECTORY -> IsDirectoryException(file, other, message)
             else -> FileSystemException(file, other, message)
         }.apply { initCause(this@ClientException) }
+    }
 }

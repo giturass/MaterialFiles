@@ -3,6 +3,9 @@
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.res.Resources;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -211,9 +214,92 @@ public final class ApkOutputRecoveryAndroidTest {
             require(Arrays.equals(before, digest(fixture.output)), "Serializing a journal changed its output");
         });
 
+        check("decoded ZIP journals recover their partial output and release their workspace", () -> {
+            Context context = recoveryContext("decoded-zip");
+            Fixture fixture = recoveryFixture(context, "decoded", "project.zip");
+            File journal = recoveryJournal(context, fixture);
+            cleanInterruptedTasks(context);
+            require(!fixture.output.exists(), "Decoded ZIP recovery left a partial output");
+            require(!journal.exists(), "Decoded ZIP recovery left its journal");
+            require(!fixture.directory.exists(), "Recovered ZIP workspace was not released");
+        });
+
+        check("an unfinished rollback retains its source until a later recovery succeeds", () -> {
+            Context context = recoveryContext("retry");
+            Fixture fixture = recoveryFixture(context, "retry", "verified.apk");
+            File journal = recoveryJournal(context, fixture);
+            File unrelated = new File(fixture.directory.getParentFile(), "job-unrelated");
+            mkdir(unrelated);
+            writeNew(new File(unrelated, "temporary"), new byte[]{1, 2, 3});
+            try (RandomAccessFile output = new RandomAccessFile(fixture.output, "rw")) {
+                int value = output.read();
+                output.seek(0);
+                output.write(value ^ 0x40);
+            }
+            byte[] originalSource = digest(fixture.source);
+            byte[] editedOutput = digest(fixture.output);
+            cleanInterruptedTasks(context);
+            require(journal.exists() && fixture.source.isFile(),
+                    "Unfinished rollback lost its journal or verified source");
+            require(Arrays.equals(originalSource, digest(fixture.source))
+                    && Arrays.equals(editedOutput, digest(fixture.output)),
+                    "Unfinished rollback changed the retained files");
+            require(!unrelated.exists(), "Unreferenced stale workspace was retained");
+            // Restore the prefix in the same inode so the existing journal can safely retry.
+            try (FileInputStream source = new FileInputStream(fixture.source);
+                    RandomAccessFile output = new RandomAccessFile(fixture.output, "rw")) {
+                output.write(source.read());
+            }
+            cleanInterruptedTasks(context);
+            require(!fixture.output.exists() && !journal.exists() && !fixture.directory.exists(),
+                    "A later successful rollback did not release its retained workspace");
+        });
+
         System.out.println("ART output recovery: " + (checks - FAILURES.size()) + "/" + checks + " checks passed");
         System.out.println("Scope: real packaged OwnedOutput recovery and Android filesystem identity; no forced process death or storage namespace race.");
         if (!FAILURES.isEmpty()) throw new AssertionError("Failed output recovery checks: " + FAILURES);
+    }
+
+    private static Context recoveryContext(String name) throws IOException {
+        File directory = new File(work, "context-" + name).getCanonicalFile();
+        mkdir(directory);
+        Resources system = Resources.getSystem();
+        Resources resources = new Resources(system.getAssets(), system.getDisplayMetrics(),
+                system.getConfiguration()) {
+            @Override public CharSequence getText(int id) { return "Recovering"; }
+        };
+        return new ContextWrapper(null) {
+            @Override public File getCacheDir() { return new File(directory, "cache"); }
+            @Override public File getNoBackupFilesDir() { return new File(directory, "no_backup"); }
+            @Override public Resources getResources() { return resources; }
+        };
+    }
+
+    private static Fixture recoveryFixture(Context context, String name, String sourceName) throws Exception {
+        File directory = new File(context.getCacheDir(), "apk-signing/job-" + name).getCanonicalFile();
+        mkdir(directory);
+        byte[] sourceBytes = new byte[SOURCE_SIZE];
+        new Random(893475L).nextBytes(sourceBytes);
+        File source = new File(directory, sourceName);
+        File output = new File(work, "partial-" + name + "." + (sourceName.endsWith("zip") ? "zip" : "apk"));
+        writeNew(source, sourceBytes);
+        writeNew(output, Arrays.copyOf(sourceBytes, PREFIX_SIZE));
+        return new Fixture(directory, source, output,
+                owned(output, sourceBytes.length, digestHex(source), source));
+    }
+
+    private static File recoveryJournal(Context context, Fixture fixture) throws Exception {
+        File directory = new File(context.getNoBackupFilesDir(), "apk-signing/pending-outputs");
+        mkdir(directory);
+        File journal = new File(directory, "output.json");
+        writeNew(journal, ((String) invoke(toJson, fixture.owned)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return journal;
+    }
+
+    private static void cleanInterruptedTasks(Context context) throws Exception {
+        Class<?> operations = Class.forName("me.zhanghai.android.files.apk.ApkOperations");
+        invoke(operations.getMethod("cleanInterruptedTasks", Context.class),
+                operations.getField("INSTANCE").get(null), context);
     }
 
     private static Fixture fixture(String name, int prefixSize) throws Exception {
@@ -247,8 +333,8 @@ public final class ApkOutputRecoveryAndroidTest {
         return result;
     }
 
-    private static Object invoke(Method method, Object target) throws Exception {
-        try { return method.invoke(target); }
+    private static Object invoke(Method method, Object target, Object... arguments) throws Exception {
+        try { return method.invoke(target, arguments); }
         catch (InvocationTargetException exception) { return rethrow(exception.getCause()); }
     }
 

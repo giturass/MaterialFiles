@@ -75,7 +75,10 @@ class FileJobService : Service() {
 
     private fun cancelJob(id: Int) {
         synchronized(runningJobs) {
-            runningJobs.removeFirst { it.key.id == id }?.value?.cancel(true)
+            runningJobs.removeFirst { it.key.id == id }?.let { (job, future) ->
+                job.cancelBeforeRun()
+                future.cancel(true)
+            }
             updateWakeWifiLockLocked()
         }
     }
@@ -87,10 +90,13 @@ class FileJobService : Service() {
 
         synchronized(runningJobs) {
             while (runningJobs.isNotEmpty()) {
-                runningJobs.removeFirst().value.cancel(true)
+                val (job, future) = runningJobs.removeFirst()
+                job.cancelBeforeRun()
+                future.cancel(true)
             }
             updateWakeWifiLockLocked()
         }
+        executorService.shutdown()
     }
 
     // Synchronize on runningJobs to avoid the potential race condition that the lock is
@@ -228,7 +234,7 @@ class FileJobService : Service() {
 
         @MainThread
         fun cancelJob(id: Int) {
-            pendingJobs.removeFirst { it.id == id }
+            pendingJobs.removeFirst { it.id == id }?.cancelBeforeRun()
             instance?.cancelJob(id)
         }
     }

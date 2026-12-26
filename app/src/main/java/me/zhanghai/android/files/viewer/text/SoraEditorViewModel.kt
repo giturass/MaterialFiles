@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.filejob.OpenCacheManager
 import me.zhanghai.android.files.provider.common.readAllBytes
@@ -34,12 +38,24 @@ import me.zhanghai.android.files.util.isReady
 import me.zhanghai.android.files.util.toError
 import me.zhanghai.android.files.util.toLoading
 import java.io.IOException
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.charset.Charset
 
-class SoraEditorViewModel(file: Path) : ViewModel() {
+class SoraEditorViewModel(
+    file: Path,
+    context: Context,
+    private val draftId: String,
+    private val writer: (Path, ByteArray, Context, (Boolean) -> Unit) -> Unit =
+        { path, bytes, writeContext, listener -> FileJobService.write(path, bytes, writeContext, listener) }
+) : ViewModel() {
     private val _file = MutableStateFlow(file)
     val file = _file.asStateFlow()
+    private val draftStore = SoraEditorDraftStore(File(context.filesDir, "editor_drafts"))
+    private val draftMutex = Mutex()
+    private var draftJob: Job? = null
+    private var draftsActive = true
+    private var draftInitialized = false
     var isTemporaryFile = OpenCacheManager.isCachePath(file)
         private set
 
@@ -64,14 +80,24 @@ class SoraEditorViewModel(file: Path) : ViewModel() {
     }
 
     fun reload() {
+        _textState.value = _textState.value.toLoading()
         viewModelScope.launch {
-            loadJob?.cancel()?.also { loadJob = null }
-            reloadJob?.cancel()?.also { reloadJob = null }
-            reloadJob = launch {
-                mapFileToBytesState(_file.value)
-                if (isActive) {
-                    reloadJob = null
+            try {
+                discardDraft()
+                isTextChanged.value = false
+                draftsActive = true
+                loadJob?.cancel()?.also { loadJob = null }
+                reloadJob?.cancel()?.also { reloadJob = null }
+                reloadJob = launch {
+                    mapFileToBytesState(_file.value)
+                    if (isActive) {
+                        reloadJob = null
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _textState.value = _textState.value.toError(e)
             }
         }
     }
@@ -89,7 +115,7 @@ class SoraEditorViewModel(file: Path) : ViewModel() {
             currentCoroutineContext().ensureActive()
             _bytesState.value = DataState.Success(bytes)
         } catch (e: CancellationException) {
-            e.printStackTrace()
+            throw e
         } catch (e: Exception) {
             _bytesState.value = _bytesState.value.toError(e)
         }
@@ -116,16 +142,24 @@ class SoraEditorViewModel(file: Path) : ViewModel() {
                                 _textState.value = _textState.value.toLoading()
                             }
                             try {
+                                val draft = if (!draftInitialized) {
+                                    withContext(Dispatchers.IO) {
+                                        draftStore.load(draftId, _file.value.toUri().toString(), bytesState.data)
+                                    }.also { draftInitialized = true }
+                                } else null
+                                val sourceEncoding = draft?.encoding ?: encoding
                                 val text = withContext(Dispatchers.Default) {
-                                    String(bytesState.data, encoding)
+                                    SoraEditorEncoding.decode(bytesState.data, sourceEncoding)
                                 }
                                 currentCoroutineContext().ensureActive()
                                 document.load(text, isTextChanged.value)
-                                decodedEncoding = encoding
+                                if (draft != null) document.restoreDraft(draft.text)
+                                decodedEncoding = sourceEncoding
+                                this@SoraEditorViewModel.encoding.value = sourceEncoding
                                 _textState.value = DataState.Success(document.content)
                                 onTextChanged()
                             } catch (e: CancellationException) {
-                                e.printStackTrace()
+                                throw e
                             } catch (e: Exception) {
                                 _textState.value = _textState.value.toError(e)
                             }
@@ -141,6 +175,57 @@ class SoraEditorViewModel(file: Path) : ViewModel() {
 
     fun onTextChanged() {
         isTextChanged.value = document.isChanged
+        scheduleDraft()
+    }
+
+    fun flushDraft() {
+        scheduleDraft(immediate = true)
+    }
+
+    private fun scheduleDraft(immediate: Boolean = false) {
+        if (!draftsActive || !draftInitialized || _bytesState.value !is DataState.Success
+            || _textState.value !is DataState.Success) return
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch {
+            if (!immediate) delay(750)
+            try {
+                persistDraft()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    private suspend fun persistDraft() {
+        if (!draftsActive || _textState.value !is DataState.Success) return
+        val bytes = (_bytesState.value as? DataState.Success)?.data ?: return
+        val source = _file.value.toUri().toString()
+        val text = if (isTextChanged.value) document.content.toString() else null
+        val charset = decodedEncoding ?: encoding.value
+        withContext(Dispatchers.IO) {
+            draftMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                if (text != null) draftStore.save(draftId, source, bytes, charset, text)
+                else draftStore.delete(draftId)
+            }
+        }
+    }
+
+    suspend fun discardDraft() {
+        draftsActive = false
+        draftJob?.cancelAndJoin()
+        draftJob = null
+        try {
+            withContext(Dispatchers.IO) {
+                draftMutex.withLock { draftStore.delete(draftId) }
+            }
+        } catch (e: Exception) {
+            draftsActive = true
+            scheduleDraft()
+            throw e
+        }
     }
 
     private val _writeFileState =
@@ -154,27 +239,40 @@ class SoraEditorViewModel(file: Path) : ViewModel() {
             val argument = path to text
             _writeFileState.value = ActionState.Running(argument)
             val encoding = encoding.value
-            val bytes = withContext(Dispatchers.Default) {
-                text.toByteArray(encoding)
-            }
-            FileJobService.write(path, bytes, context) { successful ->
-                if (successful) {
-                    loadJob?.cancel()?.also { loadJob = null }
-                    reloadJob?.cancel()?.also { reloadJob = null }
-                    document.markSaved(text)
-                    onTextChanged()
-                    _bytesState.value = DataState.Success(bytes)
-                    if (isTemporaryFile) isReadOnly = false
-                    isTemporaryFile = false
-                    _file.value = path
+            try {
+                val bytes = withContext(Dispatchers.Default) {
+                    SoraEditorEncoding.encode(text, encoding)
                 }
-                _writeFileState.value = if (successful) {
-                    ActionState.Success(argument, Unit)
-                } else {
-                    // The error will be toasted by service so we should never show it in UI, but we
-                    // need a non-null value here.
-                    ActionState.Error(argument, Throwable())
+                writer(path, bytes, context) { successful ->
+                    if (successful) {
+                        loadJob?.cancel()?.also { loadJob = null }
+                        reloadJob?.cancel()?.also { reloadJob = null }
+                        document.markSaved(text)
+                        _bytesState.value = DataState.Success(bytes)
+                        if (isTemporaryFile) isReadOnly = false
+                        isTemporaryFile = false
+                        _file.value = path
+                        onTextChanged()
+                        draftJob?.cancel()
+                        viewModelScope.launch {
+                            try {
+                                persistDraft()
+                            } catch (e: IOException) {
+                                e.printStackTrace()
+                            } finally {
+                                _writeFileState.value = ActionState.Success(argument, Unit)
+                            }
+                        }
+                    } else {
+                        // The service already reports the failure.
+                        _writeFileState.value = ActionState.Error(argument, WriteFailureAlreadyReported())
+                    }
                 }
+            } catch (e: CancellationException) {
+                _writeFileState.value = ActionState.Ready()
+                throw e
+            } catch (e: Exception) {
+                _writeFileState.value = ActionState.Error(argument, e)
             }
         }
     }
@@ -203,6 +301,8 @@ class SoraEditorViewModel(file: Path) : ViewModel() {
         val scrollY: Int,
         val textSizePx: Float
     )
+
+    internal class WriteFailureAlreadyReported : Throwable()
 
     companion object {
         private const val MAX_FILE_SIZE = 1024 * 1024.toLong()

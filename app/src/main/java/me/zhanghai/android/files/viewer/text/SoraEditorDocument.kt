@@ -29,6 +29,10 @@ class SoraEditorDocument {
         savedText = text
     }
 
+    fun restoreDraft(text: String) {
+        content = Content(text)
+    }
+
     private fun hasText(text: String): Boolean =
         content.length == text.length && content.toString() == text
 }

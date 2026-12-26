@@ -164,6 +164,8 @@ public final class ArchiveFormatTest {
                         () -> verifyXzPasswordsRejected(rawEntries));
                 check("ZIP rejects Unicode, control characters and passwords over 99 bytes",
                         () -> verifyZipPasswordsRejected(entries));
+                check("ZIP/7z/TAR reject duplicate and normalized entry paths without changing sources",
+                        ArchiveFormatTest::verifyDuplicatePathsRejected);
                 check("unfiltered ordinary input is rejected instead of exposed as a raw archive",
                         ArchiveFormatTest::verifyUnfilteredInputRejected);
                 for (int mode = 0; mode < 3; ++mode) {
@@ -891,6 +893,39 @@ public final class ArchiveFormatTest {
                 String message = expected.getMessage();
                 require(message != null && (message.toLowerCase(Locale.ROOT).contains("password")
                         || message.toLowerCase(Locale.ROOT).contains("ascii")), "ZIP password rejection has no useful explanation: " + expected);
+            }
+        }
+    }
+
+    private static void verifyDuplicatePathsRejected() throws Throwable {
+        File firstDirectory = new File(work, "duplicate-first");
+        File secondDirectory = new File(work, "duplicate-second");
+        mkdir(firstDirectory);
+        mkdir(secondDirectory);
+        Entry first = new Entry("same.txt", new File(firstDirectory, "same.txt"), payload(1031));
+        Entry second = new Entry("same.txt", new File(secondDirectory, "same.txt"), payload(2053));
+        putNew(first.file, first.bytes);
+        putNew(second.file, second.bytes);
+        for (String creation : new String[]{"ZIP", "SEVEN_Z", "TAR"}) {
+            for (String secondName : new String[]{"same.txt", "./same.txt"}) {
+                String suffix = secondName.startsWith(".") ? "normalized" : "exact";
+                File output = new File(work, "output/duplicate-" + creation + "-" + suffix);
+                Spec spec = standard(output.getName(), creation.toLowerCase(Locale.ROOT), creation);
+                int streams = ArchiveVolumeTest.openedStreamCount(filesystem);
+                try {
+                    writeArchive(spec, path(output), Arrays.asList(first,
+                            new Entry(secondName, second.file, second.bytes)));
+                    throw new AssertionError("Duplicate archive paths were accepted: " + creation);
+                } catch (IOException expected) {
+                    require(hasFailureMessage(expected, "归档路径重名"),
+                            "Duplicate rejection lost its error: " + expected);
+                }
+                require(!output.exists(), "Rejected duplicates left a partial archive");
+                require(ArchiveVolumeTest.openedStreamCount(filesystem) == streams,
+                        "Duplicate preflight read source contents");
+                require(Arrays.equals(first.bytes, readFile(first.file))
+                        && Arrays.equals(second.bytes, readFile(second.file)),
+                        "Duplicate rejection changed or removed a source");
             }
         }
     }

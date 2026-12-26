@@ -37,6 +37,11 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Test editor persistence and file write recovery
+        run: |
+          python3 -B tools/verify_editor_persistence.py
+          python3 -B tools/verify_file_writes.py
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:

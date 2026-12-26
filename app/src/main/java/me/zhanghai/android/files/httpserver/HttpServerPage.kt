@@ -59,23 +59,17 @@ internal object HttpServerPage {
               <div class="panel-heading"><h2>上传队列</h2><span id="queue-count" class="badge">0</span></div>
               <button id="dropzone" class="dropzone" type="button">
                 <span class="drop-icon">${icon("upload")}</span>
-                <strong>拖放文件到这里</strong><span>或点击选择多个文件</span>
+                <strong>上传文件</strong>
               </button>
-              <p class="hint">上传到当前文件夹，同名文件不会被覆盖。</p>
               <div class="queue-toolbar"><span id="queue-summary" role="status">还没有上传任务</span><button id="clear-queue" type="button" disabled>清除已结束</button></div>
               <ol id="queue" class="queue-list" aria-label="文件上传进度"></ol>
-              <div id="queue-empty" class="queue-empty">选择文件后自动排队上传<br>可以继续浏览其他文件夹</div>
+              <div id="queue-empty" class="queue-empty">无上传任务</div>
             </aside>
-        """.trimIndent() else """
-            <aside class="panel read-only-panel"><span class="drop-icon">${icon("folder")}</span>
-              <h2>只读模式</h2><p>可以浏览、下载文件，也可以直接预览文本和图片。</p>
-              <p class="hint">如需管理文件，请在手机上开启服务器的写入权限。</p>
-            </aside>
-        """.trimIndent()
+        """.trimIndent() else ""
         val managementDialog = if (writable) """
-            <dialog id="manage-dialog" aria-labelledby="manage-title">
+            <dialog id="manage-dialog" aria-labelledby="manage-title" aria-describedby="manage-description">
               <form id="manage-form">
-                <h2 id="manage-title">新建文件夹</h2><p id="manage-description" class="hint"></p>
+                <h2 id="manage-title">新建文件夹</h2><p id="manage-description" hidden></p>
                 <label id="name-label" for="entry-name">名称</label>
                 <input id="entry-name" name="name" autocomplete="off" spellcheck="false" required>
                 <p id="manage-error" class="error" role="alert"></p>
@@ -104,7 +98,7 @@ internal object HttpServerPage {
               <style>${HttpServerPageAssets.style}</style>
             </head>
             <body data-writable="$writable">
-              <header class="topbar"><div class="brand"><span class="brand-icon">${icon("folder")}</span><div>Material Files<small>局域网文件管理</small></div></div>
+              <header class="topbar"><div class="brand"><span class="brand-icon">${icon("folder")}</span><div>Material Files</div></div>
                 <div class="connection"><span class="connection-dot"></span>HTTP <span class="mode">${if (writable) "可读写" else "只读模式"}</span></div>
               </header>
               <main>
@@ -122,13 +116,12 @@ internal object HttpServerPage {
                       </div>
                       <div class="list-summary"><span>$folderCount 个文件夹 · ${entries.size - folderCount} 个文件</span><span id="filter-count"></span></div>
                       <div class="table-wrap"><table><thead><tr><th scope="col" class="select-cell"><span class="sr-only">选择</span></th><th scope="col">名称</th><th scope="col" class="size-cell">大小</th></tr></thead><tbody id="entries">$rows</tbody></table></div>
-                      <div id="empty" class="empty" ${if (entries.isNotEmpty()) "hidden" else ""}>${icon("folder")}<strong>此文件夹为空</strong><span>${if (writable) "上传文件或新建一个文件夹，开始整理吧" else "这里还没有文件"}</span></div>
-                      <div id="no-results" class="empty" hidden><strong>没有匹配的文件</strong><span>试试其他名称</span></div>
+                      <div id="empty" class="empty" ${if (entries.isNotEmpty()) "hidden" else ""}>${icon("folder")}<strong>此文件夹为空</strong></div>
+                      <div id="no-results" class="empty" hidden><strong>没有匹配的文件</strong></div>
                     </div>
                   </section>
                   $sidePanel
                 </div>
-                <footer>Material Files <span>·</span> 通过局域网连接设备</footer>
               </main>
               <div class="action-bar" role="region" aria-label="文件操作">
                 <div class="selection-info"><label class="select-all-label"><input id="select-all" type="checkbox" aria-label="全选当前可见项目"><span>全选</span></label><span id="selection-count" role="status">未选择</span><button id="selection-clear" type="button" disabled>取消选择</button></div>
@@ -140,11 +133,11 @@ internal object HttpServerPage {
               </div>
               $managementDialog
               <dialog id="preview-dialog" class="preview-dialog" aria-labelledby="preview-title">
-                <div class="preview-heading"><div><h2 id="preview-title">文件预览</h2><p id="preview-meta" class="hint"></p></div><button id="preview-close" type="button" aria-label="关闭预览">关闭</button></div>
+                <div class="preview-heading"><div><h2 id="preview-title">文件预览</h2><p id="preview-meta"></p><p id="preview-note" role="status"></p></div><button id="preview-close" type="button" aria-label="关闭预览">关闭</button></div>
                 <div id="preview-content" class="preview-content"><p id="preview-status" role="status">正在加载…</p><img id="preview-image" alt="" hidden><pre id="preview-text" tabindex="0" hidden></pre></div>
-                <div class="preview-footer"><span id="preview-note" class="hint"></span><a id="preview-download" class="button primary" download>下载原文件</a></div>
+                <div class="preview-footer"><a id="preview-download" class="button primary" download>下载原文件</a></div>
               </dialog>
-              <noscript><p class="notice">启用 JavaScript 后即可管理、上传和预览文件。仍可点击文件链接下载。</p></noscript>
+              <noscript><p class="notice" role="status">JavaScript 已禁用</p></noscript>
               <script>${HttpServerPageAssets.script}</script>
             </body>
             </html>

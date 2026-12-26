@@ -61,6 +61,13 @@ class EditSftpServerFragment : Fragment() {
                 viewModel.readPrivateKeyFileState.collect { onReadPrivateKeyFileStateChanged(it) }
             }
             launch { viewModel.connectState.collect { onConnectStateChanged(it) } }
+            launch {
+                viewModel.userAction.collect { exception ->
+                    if (exception != null) {
+                        viewModel.launchUserAction(exception, requireContext()) { startActivity(it) }
+                    }
+                }
+            }
         }
     }
 
