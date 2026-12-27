@@ -599,7 +599,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         super.onPrepareOptionsMenu(menu)
 
         updateViewSortMenuItems()
-        updateSelectAllMenuItem()
         updateShowHiddenFilesMenuItem()
     }
 
@@ -658,14 +657,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             R.id.action_create_directory -> {
                 showCreateDirectoryDialog()
-                true
-            }
-            R.id.action_refresh -> {
-                refresh()
-                true
-            }
-            R.id.action_select_all -> {
-                selectAllFiles()
                 true
             }
             R.id.action_show_hidden_files -> {
@@ -930,19 +921,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         requireActivity().title = title
-        updateSelectAllMenuItem()
         updateOverlayToolbar()
         updateBottomToolbar()
         updateSpeedDial()
         adapter.pickOptions = pickOptions
-    }
-
-    private fun updateSelectAllMenuItem() {
-        if (!this::menuBinding.isInitialized) {
-            return
-        }
-        val pickOptions = viewModel.pickOptions
-        menuBinding.selectAllItem.isVisible = pickOptions == null || pickOptions.allowMultiple
     }
 
     private fun pickFiles(files: FileItemSet) {
@@ -1979,7 +1961,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val sortOrderAscendingItem: MenuItem,
         val sortDirectoriesFirstItem: MenuItem,
         val viewSortPathSpecificItem: MenuItem,
-        val selectAllItem: MenuItem,
         val showHiddenFilesItem: MenuItem
     ) {
         companion object {
@@ -1994,7 +1975,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     menu.findItem(R.id.action_sort_order_ascending),
                     menu.findItem(R.id.action_sort_directories_first),
                     menu.findItem(R.id.action_view_sort_path_specific),
-                    menu.findItem(R.id.action_select_all),
                     menu.findItem(R.id.action_show_hidden_files)
                 )
             }

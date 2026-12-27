@@ -74,8 +74,7 @@ import java.nio.charset.Charset
 import java.util.Locale
 import java.util.UUID
 
-class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
-    ConfirmCloseDialogFragment.Listener {
+class SoraEditorFragment : Fragment(), ConfirmCloseDialogFragment.Listener {
     private val args by args<Args>()
     private lateinit var argsFile: Path
     private val viewModel by viewModels {
@@ -499,7 +498,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
                 editor.props.stickyScroll = preferences.stickyScroll
                 editor.invalidate()
             }
-            R.id.action_reload -> onReload()
             else -> return super.onOptionsItemSelected(item)
         }
         updateMenu()
@@ -521,7 +519,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         menu.findItem(R.id.action_redo).isEnabled = editable && editor.canRedo()
         menu.findItem(R.id.action_search_replace).isEnabled = loaded
         menu.findItem(R.id.action_go_to_line).isEnabled = loaded && !layoutBusy
-        menu.findItem(R.id.action_reload).isEnabled = writeReady
         menu.findItem(R.id.action_encoding).isEnabled = writeReady
         menu.findItem(R.id.action_word_wrap).isChecked = preferences.wordWrap
         menu.findItem(R.id.action_line_numbers).isChecked = preferences.lineNumbers
@@ -675,20 +672,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             if (activeDialog === dialog) activeDialog = null
         }
         dialog.show()
-    }
-
-    private fun onReload() {
-        if (!viewModel.writeFileState.value.isReady) return
-        if (viewModel.isTextChanged.value) {
-            ConfirmReloadDialogFragment.show(this)
-        } else {
-            reload()
-        }
-    }
-
-    override fun reload() {
-        if (!viewModel.writeFileState.value.isReady) return
-        viewModel.reload()
     }
 
     private fun save() {

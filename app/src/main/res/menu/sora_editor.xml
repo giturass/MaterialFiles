@@ -143,11 +143,6 @@
     </item>
 
     <item
-        android:id="@+id/action_reload"
-        android:title="@string/reload"
-        app:showAsAction="never" />
-
-    <item
         android:id="@+id/action_encoding"
         android:title="@string/text_editor_encoding"
         app:showAsAction="never">

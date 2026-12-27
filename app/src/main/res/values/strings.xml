@@ -710,7 +710,6 @@
     <string name="text_editor_language_python" translatable="false">Python</string>
     <string name="text_editor_language_shell" translatable="false">Shell</string>
     <string name="text_editor_language_yaml" translatable="false">YAML</string>
-    <string name="text_editor_reload_message">您确定要重新加载吗？对此文档未保存的变更将丢失。</string>
     <string name="text_editor_encoding">编码</string>
     <string name="text_editor_close_message">您确定要舍弃对此文档未保存的变更吗？</string>
 
