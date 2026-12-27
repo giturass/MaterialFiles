@@ -17,12 +17,14 @@ import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.doOnLayout
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -141,7 +143,7 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         preferences = SoraEditorPreferences(requireContext())
         val activity = requireActivity() as AppCompatActivity
         activity.setSupportActionBar(binding.toolbar)
-        activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
+        activity.supportActionBar!!.setDisplayHomeAsUpEnabled(false)
         addOnBackPressedCallback(onBackPressedCallback)
 
         val editor = binding.editor
@@ -256,7 +258,7 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     private fun setupSymbols() {
         val display = arrayOf(
-            getString(R.string.sora_editor_symbols_tab), "{", "}", "(", ")", "[", "]",
+            "", "{", "}", "(", ")", "[", "]",
             ";", ",", ".", "\"", "'", "=", "+", "-", "*", "/", "<", ">", ":", "_", "&", "|", "!", "?"
         )
         val insert = display.copyOf().apply { this[0] = "\t" }
@@ -267,6 +269,16 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             forEachButton {
                 it.minWidth = dpToDimensionPixelSize(40)
                 it.minimumWidth = dpToDimensionPixelSize(40)
+            }
+            (getChildAt(0) as Button).apply {
+                contentDescription = getString(R.string.sora_editor_symbols_tab)
+                tooltipText = contentDescription
+                val padding = dpToDimensionPixelSize(8)
+                setPadding(padding, 0, padding, 0)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    R.drawable.format_indent_increase_icon_control_normal_24dp, 0, 0, 0
+                )
+                TextViewCompat.setCompoundDrawableTintList(this, textColors)
             }
         }
     }
@@ -459,10 +471,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             R.id.action_redo -> if (editor.isEditable) editor.redo()
             R.id.action_search_replace -> searchController?.open()
             R.id.action_go_to_line -> goToLine()
-            R.id.action_select_all -> editor.selectAll()
-            R.id.action_indent -> if (editor.isEditable) editor.indentLines(false)
-            R.id.action_unindent -> if (editor.isEditable) editor.unindentSelection()
-            R.id.action_duplicate_line -> duplicateLineOrSelection()
             R.id.action_font_size -> chooseFontSize()
             R.id.action_tab_width -> chooseTabWidth()
             R.id.action_word_wrap -> {
@@ -513,10 +521,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         menu.findItem(R.id.action_redo).isEnabled = editable && editor.canRedo()
         menu.findItem(R.id.action_search_replace).isEnabled = loaded
         menu.findItem(R.id.action_go_to_line).isEnabled = loaded && !layoutBusy
-        menu.findItem(R.id.action_select_all).isEnabled = loaded && !layoutBusy
-        menu.findItem(R.id.action_indent).isEnabled = editable
-        menu.findItem(R.id.action_unindent).isEnabled = editable
-        menu.findItem(R.id.action_duplicate_line).isEnabled = editable
         menu.findItem(R.id.action_reload).isEnabled = writeReady
         menu.findItem(R.id.action_encoding).isEnabled = writeReady
         menu.findItem(R.id.action_word_wrap).isChecked = preferences.wordWrap
@@ -576,26 +580,6 @@ class SoraEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         if (!onBackPressedCallback.isEnabled) return false
         onBackPressedCallback.handleOnBackPressed()
         return true
-    }
-
-    private fun duplicateLineOrSelection() {
-        val editor = binding.editor
-        if (!editor.isEditable) return
-        val cursor = editor.cursor
-        if (cursor.isSelected) {
-            editor.duplicateSelection()
-            return
-        }
-        val line = cursor.rightLine
-        val column = cursor.rightColumn
-        val text = editor.text.getLineString(line)
-        val separator = editor.text.getLine(line).lineSeparator
-            .takeUnless { it == LineSeparator.NONE } ?: editor.lineSeparator
-        // Sora's duplicateLine() inserts a literal LF and skips empty lines. Preserve the
-        // document's line ending, including when duplicating an empty line.
-        editor.setSelection(line, text.length)
-        editor.commitText(separator.content + text, false)
-        editor.setSelection(line + 1, column)
     }
 
     fun onEditorShortcut(keyCode: Int): Boolean {

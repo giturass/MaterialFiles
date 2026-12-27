@@ -12,6 +12,7 @@ import android.os.Parcelable
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.app.ShareCompat
+import java.util.Locale
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.appClassLoader
 import me.zhanghai.android.files.app.application
@@ -181,12 +182,21 @@ fun Path.createViewIntent(mimeType: MimeType, useInternalEditor: Boolean = true)
                 val name = this@createViewIntent.fileName?.toString().orEmpty()
                 if (me.zhanghai.android.files.viewer.media.PlaybackPolicy.isMedia(name, mimeType.value)) {
                     setClass(application, me.zhanghai.android.files.viewer.media.MediaPlayerActivity::class.java)
-                } else if (name.endsWith(".txt", ignoreCase = true)
-                    || name.endsWith(".md", ignoreCase = true)) {
+                } else if (name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        in codeEditorExtensions
+                    || mimeType.value.substringBefore(';').trim().lowercase(Locale.ROOT)
+                        in codeEditorMimeTypes) {
                     setClass(application, SoraEditorActivity::class.java)
                 }
             }
         }
+
+private val codeEditorExtensions = setOf("txt", "md", "json", "yaml", "yml")
+
+private val codeEditorMimeTypes = setOf(
+    "application/json", "text/json",
+    "application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"
+)
 
 @Suppress("DEPRECATION")
 fun Uri.createInstallPackageIntent(): Intent =

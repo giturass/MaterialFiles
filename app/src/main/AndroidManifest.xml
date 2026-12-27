@@ -399,6 +399,7 @@
                 <data android:mimeType="application/typescript" />
                 <data android:mimeType="application/x-sh" />
                 <data android:mimeType="application/x-shellscript" />
+                <data android:mimeType="application/x-yaml" />
                 <data android:mimeType="application/xml" />
                 <data android:mimeType="application/yaml" />
                 <data android:mimeType="text/*" />

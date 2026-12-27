@@ -11,6 +11,20 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <item
+        android:id="@+id/action_undo"
+        android:icon="@drawable/undo_icon_control_normal_24dp"
+        android:title="@string/text_editor_undo"
+        app:showAsAction="always"
+        tools:ignore="AlwaysShowAction" />
+
+    <item
+        android:id="@+id/action_redo"
+        android:icon="@drawable/redo_icon_control_normal_24dp"
+        android:title="@string/text_editor_redo"
+        app:showAsAction="always"
+        tools:ignore="AlwaysShowAction" />
+
+    <item
         android:id="@+id/action_save"
         android:icon="@drawable/save_icon_control_normal_24dp"
         android:title="@string/save"
@@ -18,47 +32,15 @@
         tools:ignore="AlwaysShowAction" />
 
     <item
-        android:id="@+id/action_undo"
-        android:icon="@drawable/undo_icon_control_normal_24dp"
-        android:title="@string/text_editor_undo"
-        app:showAsAction="ifRoom" />
-
-    <item
-        android:id="@+id/action_redo"
-        android:icon="@drawable/redo_icon_control_normal_24dp"
-        android:title="@string/text_editor_redo"
-        app:showAsAction="ifRoom" />
-
-    <item
         android:id="@+id/action_search_replace"
         android:icon="@drawable/search_icon_control_normal_24dp"
         android:title="@string/text_editor_search_replace"
-        app:showAsAction="ifRoom" />
+        app:showAsAction="never" />
 
     <item
         android:id="@+id/action_go_to_line"
         android:title="@string/text_editor_go_to_line"
         app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_edit"
-        android:title="@string/text_editor_edit"
-        app:showAsAction="never">
-        <menu>
-            <item
-                android:id="@+id/action_select_all"
-                android:title="@string/select_all" />
-            <item
-                android:id="@+id/action_indent"
-                android:title="@string/text_editor_indent" />
-            <item
-                android:id="@+id/action_unindent"
-                android:title="@string/text_editor_unindent" />
-            <item
-                android:id="@+id/action_duplicate_line"
-                android:title="@string/text_editor_duplicate_line" />
-        </menu>
-    </item>
 
     <item
         android:id="@+id/action_editor_settings"
